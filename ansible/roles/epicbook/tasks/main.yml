@@ -1,0 +1,81 @@
+---
+- name: Create Swap file to prevent memory hang
+  shell: |
+    if [ ! -f /swapfile ]; then
+      fallocate -l 1G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+    fi
+  become: true
+  ignore_errors: true
+
+- name: Force set MySQL root password
+  shell: |
+    mysqladmin -u root -p'{{ db_password }}' ping || \
+    mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '{{ db_password }}'; FLUSH PRIVILEGES;"
+  register: set_pw
+  changed_when: "'mysqld is alive' not in set_pw.stdout"
+  ignore_errors: true
+
+- name: Create the bookstore database
+  mysql_db:
+    name: "{{ db_name }}"
+    state: present
+    login_user: root
+    login_password: "{{ db_password }}"
+
+- name: Clone EpicBook repo
+  git:
+    repo: 'https://github.com/pravinmishraaws/theepicbook'
+    dest: /var/www/epicbook
+    force: yes
+
+- name: Deploy dynamic config.json
+  template:
+    src: config.json.j2
+    dest: /var/www/epicbook/config/config.json
+
+- name: Install npm dependencies
+  npm:
+    path: /var/www/epicbook
+    state: present
+
+- name: Install PM2 globally
+  npm:
+    name: pm2
+    global: yes
+  become: true
+
+- name: Import Database Schema (Replacing Migrations)
+  mysql_db:
+    name: "{{ db_name }}"
+    state: import
+    target: "/var/www/epicbook/db/BuyTheBook_Schema.sql"
+    login_user: root
+    login_password: "{{ db_password }}"
+
+- name: Start EpicBook App with PM2
+  shell: |
+    pm2 delete epicbook || true
+    PORT=3000 pm2 start server.js --name epicbook --update-env
+    pm2 save
+  args:
+    chdir: /var/www/epicbook
+  become: true
+
+- name: Import SQL Seeds (The books and authors)
+  mysql_db:
+    name: "{{ db_name }}"
+    state: import
+    target: "/var/www/epicbook/db/{{ item }}"
+    login_user: root
+    login_password: "{{ db_password }}"
+  loop:
+    - author_seed.sql
+    - books_seed.sql
+
+- name: Ensure Nginx is restarted
+  service:
+    name: nginx
+    state: restarted

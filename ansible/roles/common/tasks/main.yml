@@ -1,0 +1,40 @@
+---
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    force_apt_get: yes
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Remove conflicting old Node.js packages
+  apt:
+    name:
+      - nodejs
+      - nodejs-doc
+      - libnode-dev
+      - npm
+    state: absent
+    purge: yes
+    force_apt_get: yes
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  ignore_errors: true
+
+- name: Add NodeSource repository
+  shell: curl -sL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+  args:
+    creates: /etc/apt/sources.list.d/nodesource.list
+
+- name: Install Node.js and Build Tools
+  apt:
+    name:
+      - nodejs
+      - build-essential
+      - mysql-server
+      - python3-mysqldb
+    state: present
+    update_cache: yes
+    force_apt_get: yes
+    dpkg_options: 'force-confold,force-confdef'
+  environment:
+    DEBIAN_FRONTEND: noninteractive
